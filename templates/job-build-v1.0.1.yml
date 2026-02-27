@@ -1,0 +1,21 @@
+# generated job template for 'build' version 1.0.1
+# see https://learn.microsoft.com/azure/devops/pipelines/process/jobs
+parameters:
+  - name: jobName
+    type: string
+    default: 'build'
+
+jobs:
+- job: ${{ parameters.jobName }}
+  displayName: ${{ parameters.jobName }}
+  pool:
+    vmImage: 'ubuntu-latest'
+  steps:
+    - checkout: self
+    - script: |
+        echo "Running ${{ parameters.jobName }} job"
+      displayName: 'Echo job name'
+
+    # add additional tasks or security scans here, e.g.:
+    # - task: SonarCloudAnalyze@1
+    # - task: WhiteSourceBolt@20
