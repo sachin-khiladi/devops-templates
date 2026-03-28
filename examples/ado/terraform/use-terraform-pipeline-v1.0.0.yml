@@ -1,0 +1,63 @@
+# Azure DevOps Terraform Pipeline Example
+# Platform Approval Gates: Enabled
+#
+# IMPORTANT: Before running this pipeline, you must set up ADO environments:
+# 1. Go to: Pipelines → Environments
+# 2. Create environment resources matching your release targets:
+#    - terraform-dev (optional approvals)
+#    - terraform-prd (REQUIRED: add approval checks + exclusive lock)
+#
+# 3. For terraform-prd environment:
+#    - Click "Approvals and checks" (gear icon)
+#    - Add "Approval" check with required approver(s)
+#    - Add "Exclusive lock" to prevent concurrent deployments
+#    - Set approval timeout (default: 24 hours)
+#
+# 4. Once configured, terraform-apply deployment jobs will be gated by approvals
+#
+# See also: .github/instructions/platform-approval-gates-setup.md
+
+trigger:
+- main
+
+variables:
+  - name: terraformWorkingDirectory
+    value: infra
+
+stages:
+- stage: Plan
+  displayName: Terraform Plan
+  jobs:
+  - template: ../../../templates/ado/terraform/job-terraform-init-v1.0.0.yml
+    parameters:
+      jobName: terraform_init
+      workingDirectory: $(terraformWorkingDirectory)
+      backendConfigFile: infra/backend.dev.hcl
+      initArgs: -upgrade
+
+  - template: ../../../templates/ado/terraform/job-terraform-plan-v1.0.0.yml
+    parameters:
+      jobName: terraform_plan
+      workingDirectory: $(terraformWorkingDirectory)
+      planFile: tfplan
+      varFile: infra/dev.auto.tfvars
+      planArgs: -lock-timeout=300s
+      fmtCheck: true
+      validate: true
+      planArtifactName: terraform-plan
+
+- stage: Apply
+  displayName: Terraform Apply
+  dependsOn: Plan
+  condition: succeeded()
+  jobs:
+  - template: ../../../templates/ado/terraform/job-terraform-apply-v1.0.0.yml
+    parameters:
+      jobName: terraform_apply
+      workingDirectory: $(terraformWorkingDirectory)
+      planFile: tfplan
+      releaseEnvironment: prd
+      requirePlanFile: true
+      planReviewApproved: true
+      approvalBy: release-manager@contoso.com
+      planArtifactName: terraform-plan

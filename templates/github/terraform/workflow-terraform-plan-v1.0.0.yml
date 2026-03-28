@@ -1,0 +1,66 @@
+# reusable GitHub Actions workflow template: terraform plan
+name: terraform-plan-template-v1.0.0
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        required: false
+        type: string
+        default: '.'
+      plan_file:
+        required: false
+        type: string
+        default: tfplan
+      var_file:
+        required: false
+        type: string
+        default: ''
+      plan_args:
+        required: false
+        type: string
+        default: ''
+      fmt_check:
+        required: false
+        type: boolean
+        default: true
+      validate:
+        required: false
+        type: boolean
+        default: true
+      terraform_script_root:
+        required: false
+        type: string
+        default: templates/terraform
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-plan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Terraform Plan Template
+        run: |
+          chmod +x ${{ inputs.terraform_script_root }}/terraform-init-v1.0.0.sh
+          chmod +x ${{ inputs.terraform_script_root }}/terraform-plan-v1.0.0.sh
+          export TF_FMT_CHECK="${{ inputs.fmt_check }}"
+          export TF_VALIDATE="${{ inputs.validate }}"
+          export TF_VAR_FILE="${{ inputs.var_file }}"
+          export TF_PLAN_ARGS="${{ inputs.plan_args }}"
+          ${{ inputs.terraform_script_root }}/terraform-plan-v1.0.0.sh "${{ inputs.working_directory }}" "${{ inputs.plan_file }}"
+
+      - name: Upload Terraform Plan Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan
+          path: ${{ inputs.working_directory }}/${{ inputs.plan_file }}
+
+      - name: Upload Terraform Plan Checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan-checksum
+          path: ${{ inputs.working_directory }}/${{ inputs.plan_file }}.sha256

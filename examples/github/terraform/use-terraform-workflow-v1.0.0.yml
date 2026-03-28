@@ -1,0 +1,54 @@
+# GitHub Actions Terraform Workflow Example
+# Platform Approval Gates: Enabled
+# 
+# IMPORTANT: Before running this workflow, you must set up protected environments:
+# 1. Create GitHub environments matching your release targets:
+#    - terraform-dev (optional approvals)
+#    - terraform-prd (REQUIRED: configure required reviewers + main-branch protection)
+#
+# 2. Go to: Repository Settings → Environments → terraform-prd
+#    - Enable "Deployment branches and tags"
+#    - Select "Protected branches" → target "main"
+#    - Enable "Required reviewers"
+#    - Add infrastructure team members as approvers
+#
+# 3. Once configured, terraform-apply jobs will be gated by platform-enforced approvals
+#
+# See also: .github/instructions/platform-approval-gates-setup.md
+
+name: use-terraform-templates
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  terraform-init:
+    uses: your-org/your-template-repo/templates/github/terraform/workflow-terraform-init-v1.0.0.yml@v1
+    with:
+      working_directory: infra
+      backend_config_file: infra/backend.dev.hcl
+      init_args: -upgrade
+
+  terraform-plan:
+    needs: terraform-init
+    uses: your-org/your-template-repo/templates/github/terraform/workflow-terraform-plan-v1.0.0.yml@v1
+    with:
+      working_directory: infra
+      plan_file: tfplan
+      var_file: infra/dev.auto.tfvars
+      plan_args: -lock-timeout=300s
+      fmt_check: true
+      validate: true
+
+  terraform-apply:
+    needs: terraform-plan
+    uses: your-org/your-template-repo/templates/github/terraform/workflow-terraform-apply-v1.0.0.yml@v1
+    with:
+      working_directory: infra
+      plan_file: tfplan
+      release_environment: prd
+      require_plan_file: true
+      plan_review_approved: true
+      approval_by: release-manager@contoso.com

@@ -1,0 +1,4 @@
+# terraform variable template for CI/CD driven deployments
+environment = "dev"
+location    = "eastus"
+project     = "sample-platform"

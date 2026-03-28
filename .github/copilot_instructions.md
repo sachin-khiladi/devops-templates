@@ -1,33 +1,30 @@
-# GitHub Copilot Instructions for Azure DevOps Template Repository
+# Copilot Instructions for DevOps Template Agents
 
-This repository includes a script and examples for generating Azure DevOps YAML templates at stage and job level.
-You can prompt Copilot to help you extend, fix or refactor those templates.
+This repository is a **template-only** repository for reusable CI/CD assets.
+Do not add application/runtime consumption code.
 
-**Typical Copilot prompts**
+## Platform Boundaries
 
-- 
-> Generate a new job template named `security-scan` based on the existing `job-build-v1.0.0.yml` but include a task for running OWASP ZAP and publishing results.
+Use strict ownership boundaries to avoid interference:
 
-- 
-> Convert the `stage-build-v1.0.0.yml` file into a `docker` action equivalent for GitHub Actions.
+- GitHub templates: `templates/github/**`
+- Azure DevOps templates: `templates/ado/**`
+- Terraform support templates: `templates/terraform/**`
+- Examples: `examples/github/**`, `examples/ado/**`, `examples/terraform/**`
 
-- 
-> Update the generator script `scripts/generate_templates.py` to accept a `--output` directory argument and support SHA-versioning.
+All Azure DevOps templates are stored under `templates/ado/**`.
 
-- 
-> Enhance the README and generator script to automatically tag new template versions with Git tags (e.g. `v1.0.1`).
+## Template Standards
 
-- 
-> Add examples showing how to reference templates using Git branches or tags, such as using `?version=GBtemplates/v1` or `?version=GTv1.0.0`.
+- Every new template must include at least one matching usage example.
+- Version template filenames with semantic versions (`-v<major>.<minor>.<patch>`).
+- For language-specific templates, use technology folders (`python/`, `csharp/`) instead of embedding technology in filenames.
+- Keep templates reusable: parameterized inputs, no hardcoded tenant/org secrets.
+- Follow least privilege and secure credential patterns.
 
-- 
-> Write a new README section describing how to add service connection credentials securely in Azure DevOps pipelines.
+## Terraform Standards
 
-**How to use**
-
-1. Open any file (e.g. `templates/job-build-v1.0.0.yml`).
-2. Place the cursor where you want assistance.
-3. Start typing a comment or natural language request, e.g. `# TODO: add vulnerability scan`. Copilot will suggest YAML or code.
-4. Accept (`Tab`) or edit the suggestion.
-
-Copilot respects existing patterns in the repository and the Azure DevOps documentation. Use it for quick expansions or to generate variants of templates without leaving the editor.
+For Terraform DevOps templates:
+- enforce `fmt`, `validate`, and `plan` before apply when applicable
+- keep non-interactive execution in CI (`-input=false`)
+- externalize backend/provider credentials and environment-specific settings

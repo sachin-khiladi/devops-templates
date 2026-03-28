@@ -1,0 +1,150 @@
+# Default values for aks-app Helm chart
+# This is a YAML-formatted file with supply chain security controls and deployment metadata
+
+# Container image configuration
+image:
+  repository: myregistry.azurecr.io/myapp
+  pullPolicy: IfNotPresent
+  tag: "replace-with-traceable-tag"
+
+# Image pull secrets for private registries (optional)
+imagePullSecrets: []
+  # - name: acr-secret
+
+# Deployment metadata (set by CI/CD pipeline)
+releaseEnvironment: dev
+deploymentId: ""
+deploymentSource: ""
+gitCommit: ""
+gitBranch: ""
+
+# Replica configuration
+replicaCount: 1
+minReplicas: 1
+maxReplicas: 3
+
+autoscaling:
+  enabled: false
+
+serviceAccount:
+  create: false
+  name: ""
+
+# Resource configuration
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 250m
+    memory: 256Mi
+
+# Service configuration
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+  annotations: {}
+
+# Ingress configuration (optional)
+ingress:
+  enabled: false
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  hosts:
+    - host: app.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: app-tls
+      hosts:
+        - app.example.com
+
+# Security context for pod
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+  capabilities:
+    drop:
+      - ALL
+
+# Pod security context
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+
+# Environment variables
+env: []
+  # - name: ENV_VAR
+  #   value: "value"
+
+# ConfigMap and Secret references
+configMap:
+  enabled: false
+  name: ""
+
+secrets:
+  enabled: false
+  name: ""
+
+# Health check configuration
+livenessProbe:
+  httpGet:
+    path: /health
+    port: 8080
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: 8080
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# Pod disruption budget for high availability
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+# Network policies for supply chain security
+networkPolicy:
+  enabled: false
+  policyTypes:
+    - Ingress
+    - Egress
+
+# Pod affinity and anti-affinity
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - aks-app
+          topologyKey: kubernetes.io/hostname
+
+# Tolerations for node taints
+tolerations: []
+
+# Node selector
+nodeSelector: {}
+
+# Labels for pod and deployment
+labels:
+  app.kubernetes.io/name: aks-app
+  app.kubernetes.io/version: "1.0.0"
+  app.kubernetes.io/managed-by: helm
+  deployment.environment: "dev"
+  ci-cd-validated: "true"

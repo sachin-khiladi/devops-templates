@@ -1,0 +1,93 @@
+name: deploy-aca-example
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  REGISTRY: myregistry.azurecr.io
+  IMAGE_REPOSITORY: myapp
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}:${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and Push with SBOM
+        uses: your-org/your-template-repo/templates/github/python/workflow-build-v1.0.0.yml@v1
+        with:
+          python_version: '3.11'
+          working_directory: '.'
+          release_environment: prd
+          docker_image_ref: '${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}:${{ github.run_id }}'
+          container_registry_url: ${{ env.REGISTRY }}
+          container_image_repository: ${{ env.IMAGE_REPOSITORY }}
+          generate_sbom: true
+        secrets:
+          registry_username: ${{ secrets.ACR_USERNAME }}
+          registry_password: ${{ secrets.ACR_PASSWORD }}
+
+  deploy-dev:
+    needs: build
+    runs-on: ubuntu-latest
+    # Supply chain security: image verification enforced before deployment
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to ACA (Dev)
+        uses: your-org/your-template-repo/templates/github/deployment/workflow-deploy-aca-v1.0.0.yml@v1
+        with:
+          resource_group_name: rg-myapp-dev
+          container_app_name: ca-myapp-dev
+          container_image_ref: ${{ needs.build.outputs.image-ref }}
+          release_environment: dev
+          verify_image: true
+          deployment_environment: aca-dev
+        secrets:
+          azure_credentials: ${{ secrets.AZURE_CREDENTIALS }}
+
+  deploy-staging:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to ACA (Staging)
+        uses: your-org/your-template-repo/templates/github/deployment/workflow-deploy-aca-v1.0.0.yml@v1
+        with:
+          resource_group_name: rg-myapp-staging
+          container_app_name: ca-myapp-staging
+          container_image_ref: ${{ needs.build.outputs.image-ref }}
+          release_environment: staging
+          verify_image: true
+          deployment_environment: aca-staging
+        secrets:
+          azure_credentials: ${{ secrets.AZURE_CREDENTIALS }}
+
+  deploy-production:
+    needs: build
+    runs-on: ubuntu-latest
+    # Production controls:
+    # - Platform approval gate (GitHub environment protection)
+    # - Main branch only (enforced by template)
+    # - Strict image verification
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to ACA (Production)
+        uses: your-org/your-template-repo/templates/github/deployment/workflow-deploy-aca-v1.0.0.yml@v1
+        with:
+          resource_group_name: rg-myapp-prd
+          container_app_name: ca-myapp-prd
+          container_image_ref: ${{ needs.build.outputs.image-ref }}
+          release_environment: prd
+          verify_image: true
+          verify_signature: true
+          deployment_environment: aca-prd
+          additional_deploy_args: --replace --enable-dapr
+        secrets:
+          azure_credentials: ${{ secrets.AZURE_CREDENTIALS }}

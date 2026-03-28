@@ -1,0 +1,128 @@
+# reusable Azure DevOps job template: python build
+parameters:
+  - name: jobName
+    type: string
+    default: python_build
+  - name: pythonVersion
+    type: string
+    default: '3.11'
+  - name: workingDirectory
+    type: string
+    default: '.'
+  - name: releaseEnvironment
+    type: string
+    default: 'dev'
+  - name: dockerImageRef
+    type: string
+    default: ''
+  - name: additionalReleaseTags
+    type: string
+    default: ''
+  - name: containerRegistryUrl
+    type: string
+    default: ''
+  - name: containerImageRepository
+    type: string
+    default: ''
+  - name: containerRegistryConnection
+    type: string
+    default: ''
+  - name: signImage
+    type: boolean
+    default: true
+  - name: generateSbom
+    type: boolean
+    default: true
+
+jobs:
+- job: ${{ parameters.jobName }}
+  displayName: Python Build
+  pool:
+    vmImage: ubuntu-latest
+  steps:
+    - checkout: self
+
+    - task: UsePythonVersion@0
+      displayName: Use Python ${{ parameters.pythonVersion }}
+      inputs:
+        versionSpec: ${{ parameters.pythonVersion }}
+
+    - script: |
+        python -m pip install --upgrade pip
+        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+      workingDirectory: ${{ parameters.workingDirectory }}
+      displayName: Install Dependencies
+
+    - script: |
+        python -m compileall .
+      workingDirectory: ${{ parameters.workingDirectory }}
+      displayName: Validate Python Source
+
+    - script: |
+        if [ "${{ parameters.releaseEnvironment }}" = "prd" ] && [ "$(Build.SourceBranch)" != "refs/heads/main" ]; then
+          echo "Production release is only allowed from main branch"
+          exit 1
+        fi
+      displayName: Enforce Main Branch For Production
+
+    - script: |
+        chmod +x templates/common/docker-trivy-scan-v1.0.0.sh
+        templates/common/docker-trivy-scan-v1.0.0.sh "${{ parameters.dockerImageRef }}"
+      displayName: Docker Trivy Scan
+      condition: and(succeeded(), ne('${{ parameters.dockerImageRef }}', ''))
+
+    - script: |
+        chmod +x templates/common/release-stamp-v1.0.0.sh
+        templates/common/release-stamp-v1.0.0.sh release-stamp.json "${{ parameters.releaseEnvironment }}" "$(Build.SourceBranchName)" "$(Build.SourceVersion)" "$(Build.DefinitionName)" "${{ parameters.additionalReleaseTags }}"
+      displayName: Create Release Stamp Metadata
+
+    - publish: release-stamp.json
+      artifact: release-stamp
+      displayName: Publish Release Stamp Artifact
+
+    - script: |
+        REPO_SLUG="$(echo "$(Build.Repository.Name)" | tr '[:upper:]' '[:lower:]' | sed 's#[^a-z0-9._-]#-#g')"
+        SHORT_SHA="$(echo "$(Build.SourceVersion)" | cut -c1-12)"
+        IMAGE_TRACE_TAG="${REPO_SLUG}-$(Build.BuildId)-${SHORT_SHA}"
+        echo "##vso[task.setvariable variable=ImageTraceTag]$IMAGE_TRACE_TAG"
+        echo "Traceable image tag: $IMAGE_TRACE_TAG"
+      displayName: Create Traceable Image Tag
+      condition: and(succeeded(), ne('${{ parameters.containerRegistryUrl }}', ''))
+
+    - script: |
+        if [ -z "${{ parameters.containerRegistryUrl }}" ] || [ -z "${{ parameters.containerImageRepository }}" ]; then
+          echo "Skipping docker build/push: containerRegistryUrl or containerImageRepository not provided"
+          exit 0
+        fi
+        
+        IMAGE_NAME="${{ parameters.containerRegistryUrl }}/${{ parameters.containerImageRepository }}:$(ImageTraceTag)"
+        echo "Building docker image: $IMAGE_NAME"
+        docker build -t "$IMAGE_NAME" -f Dockerfile "${{ parameters.workingDirectory }}"
+      displayName: Build Docker Image
+      condition: and(succeeded(), ne('${{ parameters.containerRegistryUrl }}', ''))
+
+    - task: Docker@2
+      displayName: Push Docker Image to Registry
+      condition: and(succeeded(), ne('${{ parameters.containerRegistryUrl }}', ''))
+      inputs:
+        command: push
+        repository: ${{ parameters.containerImageRepository }}
+        dockerfile: ${{ parameters.workingDirectory }}/Dockerfile
+        containerRegistry: ${{ parameters.containerRegistryConnection }}
+        tags: |
+          $(ImageTraceTag)
+
+    - script: |
+        if [ "${{ parameters.generateSbom }}" != "true" ]; then
+          echo "SBOM generation disabled"
+          exit 0
+        fi
+        chmod +x templates/common/generate-sbom-v1.0.0.sh
+        templates/common/generate-sbom-v1.0.0.sh "${{ parameters.containerRegistryUrl }}/${{ parameters.containerImageRepository }}:$(ImageTraceTag)" sbom.json
+      displayName: Generate SBOM (Software Bill of Materials)
+      condition: and(succeeded(), eq('${{ parameters.generateSbom }}', 'true'))
+
+    - publish: sbom.json
+      artifact: sbom
+      displayName: Publish SBOM Artifact
+      condition: eq('${{ parameters.generateSbom }}', 'true')

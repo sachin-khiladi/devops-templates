@@ -1,0 +1,185 @@
+# reusable GitHub Actions workflow template: deploy to AKS with Helm
+name: deploy-aks-helm-template-v1.0.0
+
+on:
+  workflow_call:
+    inputs:
+      resource_group_name:
+        required: true
+        type: string
+      kubernetes_cluster_name:
+        required: true
+        type: string
+      helm_chart_path:
+        required: true
+        type: string
+      helm_release_name:
+        required: true
+        type: string
+      helm_namespace:
+        required: false
+        type: string
+        default: default
+      container_image_ref:
+        required: true
+        type: string
+      release_environment:
+        required: false
+        type: string
+        default: 'dev'
+      verify_image:
+        required: false
+        type: boolean
+        default: true
+      validate_helm_chart:
+        required: false
+        type: boolean
+        default: true
+      deployment_environment:
+        required: false
+        type: string
+        default: 'aks-deploy'
+      additional_helm_values:
+        required: false
+        type: string
+        default: ''
+      additional_helm_args:
+        required: false
+        type: string
+        default: ''
+    secrets:
+      azure_credentials:
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy-aks-helm:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.deployment_environment }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download SBOM Artifact
+        uses: actions/download-artifact@v4
+        if: ${{ inputs.verify_image == true }}
+        with:
+          name: sbom
+
+      - name: Verify Release Environment Branch Policy
+        run: |
+          if [[ "${{ inputs.release_environment }}" == "prd" && "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            echo "Production deployment is only allowed from main branch"
+            exit 1
+          fi
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.azure_credentials }}
+
+      - name: Get AKS Credentials
+        run: |
+          az aks get-credentials \
+            --resource-group "${{ inputs.resource_group_name }}" \
+            --name "${{ inputs.kubernetes_cluster_name }}" \
+            --overwrite-existing
+
+      - name: Verify Image Integrity & Attestation
+        if: ${{ inputs.verify_image == true }}
+        run: |
+          chmod +x templates/common/verify-image-v1.0.0.sh
+          templates/common/verify-image-v1.0.0.sh \
+            "${{ inputs.container_image_ref }}" \
+            --verify-signature \
+            --verify-sbom \
+            --fail-on-missing
+        env:
+          IMAGE_VERIFY_MODE: ${{ inputs.release_environment == 'prd' && 'strict' || 'standard' }}
+          SBOM_JSON_PATH: sbom/sbom.json
+
+      - name: Validate Helm Chart
+        if: ${{ inputs.validate_helm_chart == true }}
+        run: |
+          echo "Validating Helm chart: ${{ inputs.helm_chart_path }}"
+          helm lint "${{ inputs.helm_chart_path }}" || {
+            echo "Error: Helm chart validation failed"
+            exit 1
+          }
+          echo "✓ Helm chart validation passed"
+
+      - name: Prepare Kubernetes Namespace
+        run: |
+          echo "Creating Kubernetes namespace (if not exists)..."
+          kubectl create namespace "${{ inputs.helm_namespace }}" --dry-run=client -o yaml | kubectl apply -f -
+          
+          echo "Labeling namespace for policy enforcement..."
+          kubectl label namespace "${{ inputs.helm_namespace }}" \
+            "deployment.environment=${{ inputs.release_environment }}" \
+            "managed-by=helm" \
+            --overwrite
+
+      - name: Deploy with Helm
+        run: |
+          echo "Deploying Helm chart..."
+          helm upgrade --install "${{ inputs.helm_release_name }}" \
+            "${{ inputs.helm_chart_path }}" \
+            --namespace "${{ inputs.helm_namespace }}" \
+            --set image.repository=$(echo "${{ inputs.container_image_ref }}" | cut -d':' -f1) \
+            --set image.tag=$(echo "${{ inputs.container_image_ref }}" | cut -d':' -f2) \
+            --set releaseEnvironment="${{ inputs.release_environment }}" \
+            --set deploymentId="${{ github.run_id }}" \
+            --set deploymentSource="${{ github.repository }}" \
+            --set gitCommit="${{ github.sha }}" \
+            ${{ inputs.additional_helm_values && format('--values {0}', inputs.additional_helm_values) || '' }} \
+            ${{ inputs.additional_helm_args }} \
+            --wait \
+            --timeout 10m \
+            --atomic
+
+          echo "✓ Helm deployment completed successfully"
+
+      - name: Monitor Deployment Status
+        run: |
+          echo "Waiting for rollout..."
+          kubectl rollout status deployment/$(echo ${{ inputs.helm_release_name }} | cut -c1-50) \
+            -n "${{ inputs.helm_namespace }}" \
+            --timeout=5m
+
+          echo "Deployment summary:"
+          kubectl get deployment,pods,svc -n "${{ inputs.helm_namespace }}" \
+            -l app.kubernetes.io/instance=${{ inputs.helm_release_name }}
+
+      - name: Create Deployment Attestation
+        if: success()
+        run: |
+          cat > deployment-attestation.json <<'EOF'
+          {
+            "deployment_type": "aks-helm",
+            "helm_release_name": "${{ inputs.helm_release_name }}",
+            "helm_namespace": "${{ inputs.helm_namespace }}",
+            "helm_chart_path": "${{ inputs.helm_chart_path }}",
+            "cluster_name": "${{ inputs.kubernetes_cluster_name }}",
+            "resource_group": "${{ inputs.resource_group_name }}",
+            "container_image": "${{ inputs.container_image_ref }}",
+            "release_environment": "${{ inputs.release_environment }}",
+            "deployed_by": "${{ github.actor }}",
+            "deployed_at": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+            "deployment_id": "${{ github.run_id }}",
+            "git_commit": "${{ github.sha }}",
+            "git_branch": "${{ github.ref_name }}",
+            "image_verified": ${{ inputs.verify_image }},
+            "helm_validated": ${{ inputs.validate_helm_chart }},
+            "timestamp": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          }
+          EOF
+
+      - name: Upload Deployment Attestation
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-attestation
+          path: deployment-attestation.json

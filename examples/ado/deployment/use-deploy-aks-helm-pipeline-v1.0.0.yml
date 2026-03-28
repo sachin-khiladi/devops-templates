@@ -1,0 +1,136 @@
+# Azure Kubernetes Service (AKS) Helm Deployment Example
+# Full supply chain security with image verification and Helm chart validation
+
+# This example shows how to deploy a containerized application to AKS using Helm
+# with comprehensive supply chain security controls:
+# - Image integrity verification
+# - Helm chart validation and linting
+# - SBOM (Software Bill of Materials) validation
+# - Vulnerability scanning
+# - Kubernetes namespace and pod security policies
+# - Deployment attestation
+# - Rollout monitoring
+
+trigger:
+- main
+
+variables:
+  - name: azureSubscription
+    value: 'AzureServiceConnection'
+  - name: containerRegistryUrl
+    value: 'myregistry.azurecr.io'
+  - name: containerImageRepository
+    value: 'myapp'
+  - name: containerRegistryConnection
+    value: 'AzureContainerRegistry'
+  - name: helmChartPath
+    value: 'templates/helm/aks-app-helm-chart'
+
+stages:
+- stage: Build
+  displayName: Build and Scan
+  jobs:
+  - template: ../../../templates/ado/python/job-build-v1.0.0.yml
+    parameters:
+      jobName: build_and_push
+      pythonVersion: '3.11'
+      workingDirectory: '.'
+      releaseEnvironment: prd
+      dockerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      additionalReleaseTags: '$(Build.Repository.Name)-$(Build.BuildId)-$(Build.SourceVersion)'
+      containerRegistryUrl: '$(containerRegistryUrl)'
+      containerImageRepository: '$(containerImageRepository)'
+      containerRegistryConnection: '$(containerRegistryConnection)'
+      generateSbom: true
+
+- stage: Deploy_Dev_AKS
+  displayName: Deploy to Development AKS
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - template: ../../../templates/ado/deployment/job-deploy-aks-helm-v1.0.0.yml
+    parameters:
+      jobName: deploy_aks_dev_helm
+      resourceGroupName: 'rg-myapp-aks-dev'
+      kubernetesClusterName: 'aks-myapp-dev'
+      helmChartPath: '$(helmChartPath)'
+      helmReleaseName: 'myapp-dev'
+      helmNamespace: 'default'
+      containerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      releaseEnvironment: 'dev'
+      verifyImage: true
+      validateHelmChart: true
+      deploymentEnvironment: 'aks-dev'
+      additionalHelmValues: 'helm-values-dev.yaml'
+      additionalHelmArgs: '--create-namespace'
+
+- stage: Deploy_Staging_AKS
+  displayName: Deploy to Staging AKS
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - template: ../../../templates/ado/deployment/job-deploy-aks-helm-v1.0.0.yml
+    parameters:
+      jobName: deploy_aks_staging_helm
+      resourceGroupName: 'rg-myapp-aks-staging'
+      kubernetesClusterName: 'aks-myapp-staging'
+      helmChartPath: '$(helmChartPath)'
+      helmReleaseName: 'myapp-staging'
+      helmNamespace: 'default'
+      containerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      releaseEnvironment: 'staging'
+      verifyImage: true
+      validateHelmChart: true
+      deploymentEnvironment: 'aks-staging'
+      additionalHelmValues: 'helm-values-staging.yaml'
+      additionalHelmArgs: '--create-namespace'
+
+- stage: Deploy_Production_AKS
+  displayName: Deploy to Production AKS
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - template: ../../../templates/ado/deployment/job-deploy-aks-helm-v1.0.0.yml
+    parameters:
+      jobName: deploy_aks_prd_helm
+      resourceGroupName: 'rg-myapp-aks-prd'
+      kubernetesClusterName: 'aks-myapp-prd'
+      helmChartPath: '$(helmChartPath)'
+      helmReleaseName: 'myapp-prd'
+      helmNamespace: 'myapp'
+      containerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      releaseEnvironment: 'prd'
+      verifyImage: true
+      validateHelmChart: true
+      deploymentEnvironment: 'aks-prd'
+      additionalHelmValues: 'helm-values-prd.yaml'
+      additionalHelmArgs: '--create-namespace --atomic --timeout 15m'
+
+# Supply Chain Security Features:
+# 1. Image Verification
+#    - Digest validation ensures exact image identity
+#    - Trivy scanning detects critical/high vulnerabilities
+#    - SBOM (Software Bill of Materials) provided for transparency
+#
+# 2. Helm Chart Security
+#    - Helm lint validates chart syntax and structure
+#    - Values validation prevents injection attacks
+#    - Atomic deployments: rollback on failure
+#
+# 3. Kubernetes Security
+#    - Pod security contexts enforce non-root execution
+#    - Network policies restrict traffic
+#    - Resource limits prevent DoS attacks
+#    - ReadinessProbe/LivenessProbe ensure health
+#    - Service accounts with RBAC for least privilege
+#
+# 4. Deployment Attestation
+#    - Captures: container image, git commit, git branch, approver, timestamp
+#    - Creates immutable record of what was deployed
+#    - Enables audit trail for compliance
+#
+# 5. Environment Enforcement
+#    - Production (prd) deployments: main branch only
+#    - Strict image verification for production
+#    - Separate AKS clusters and namespaces per environment
+#    - Platform-enforced approval gates (see approval setup guide)

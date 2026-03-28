@@ -1,0 +1,32 @@
+# reusable Azure DevOps job template: terraform init
+parameters:
+  - name: jobName
+    type: string
+    default: terraform_init
+  - name: workingDirectory
+    type: string
+    default: '.'
+  - name: backendConfigFile
+    type: string
+    default: ''
+  - name: initArgs
+    type: string
+    default: ''
+  - name: terraformScriptRoot
+    type: string
+    default: templates/terraform
+
+jobs:
+- job: ${{ parameters.jobName }}
+  displayName: Terraform Init
+  pool:
+    vmImage: ubuntu-latest
+  steps:
+    - checkout: self
+
+    - script: |
+        chmod +x ${{ parameters.terraformScriptRoot }}/terraform-init-v1.0.0.sh
+        export TF_BACKEND_CONFIG_FILE="${{ parameters.backendConfigFile }}"
+        export TF_INIT_ARGS="${{ parameters.initArgs }}"
+        ${{ parameters.terraformScriptRoot }}/terraform-init-v1.0.0.sh "${{ parameters.workingDirectory }}"
+      displayName: Run Terraform Init Template

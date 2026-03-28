@@ -1,0 +1,15 @@
+name: use-python-build-template
+
+on:
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  call-template:
+    uses: your-org/your-template-repo/templates/github/python/workflow-build-v1.0.0.yml@v1
+    with:
+      python_version: '3.11'
+      working_directory: '.'
+      release_environment: dev
+      docker_image_ref: myregistry.azurecr.io/myapp:${{ github.sha }}
+      additional_release_tags: service:myapp,owner:platform,compliance:required

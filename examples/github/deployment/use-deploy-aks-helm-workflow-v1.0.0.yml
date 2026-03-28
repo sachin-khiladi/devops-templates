@@ -1,0 +1,150 @@
+name: deploy-aks-helm-example
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  REGISTRY: myregistry.azurecr.io
+  IMAGE_REPOSITORY: myapp
+  HELM_CHART_PATH: templates/helm/aks-app-helm-chart
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}:${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and Push with SBOM
+        uses: your-org/your-template-repo/templates/github/python/workflow-build-v1.0.0.yml@v1
+        with:
+          python_version: '3.11'
+          working_directory: '.'
+          release_environment: prd
+          docker_image_ref: '${{ env.REGISTRY }}/${{ env.IMAGE_REPOSITORY }}:${{ github.run_id }}'
+          container_registry_url: ${{ env.REGISTRY }}
+          container_image_repository: ${{ env.IMAGE_REPOSITORY }}
+          generate_sbom: true
+        secrets:
+          registry_username: ${{ secrets.ACR_USERNAME }}
+          registry_password: ${{ secrets.ACR_PASSWORD }}
+
+  deploy-dev-aks:
+    needs: build
+    runs-on: ubuntu-latest
+    # Development deployment: optional approvals, standard verification
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to AKS Dev via Helm
+        uses: your-org/your-template-repo/templates/github/deployment/workflow-deploy-aks-helm-v1.0.0.yml@v1
+        with:
+          resource_group_name: rg-myapp-aks-dev
+          kubernetes_cluster_name: aks-myapp-dev
+          helm_chart_path: ${{ env.HELM_CHART_PATH }}
+          helm_release_name: myapp-dev
+          helm_namespace: default
+          container_image_ref: ${{ needs.build.outputs.image-ref }}
+          release_environment: dev
+          verify_image: true
+          validate_helm_chart: true
+          deployment_environment: aks-dev
+          additional_helm_args: --create-namespace
+        secrets:
+          azure_credentials: ${{ secrets.AZURE_CREDENTIALS }}
+
+  deploy-staging-aks:
+    needs: build
+    runs-on: ubuntu-latest
+    # Staging deployment: mimics production process
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to AKS Staging via Helm
+        uses: your-org/your-template-repo/templates/github/deployment/workflow-deploy-aks-helm-v1.0.0.yml@v1
+        with:
+          resource_group_name: rg-myapp-aks-staging
+          kubernetes_cluster_name: aks-myapp-staging
+          helm_chart_path: ${{ env.HELM_CHART_PATH }}
+          helm_release_name: myapp-staging
+          helm_namespace: default
+          container_image_ref: ${{ needs.build.outputs.image-ref }}
+          release_environment: staging
+          verify_image: true
+          validate_helm_chart: true
+          deployment_environment: aks-staging
+          additional_helm_args: --create-namespace
+        secrets:
+          azure_credentials: ${{ secrets.AZURE_CREDENTIALS }}
+
+  deploy-production-aks:
+    needs: build
+    runs-on: ubuntu-latest
+    # Production deployment: fully hardened with supply chain security
+    # - GitHub environment protection (requires approvers)
+    # - Main branch only policy (enforced by template)
+    # - Strict image verification (signature + SBOM)
+    # - Helm chart lint and validation
+    # - Atomic deployment with rollback on failure
+    # - Deployment attestation for audit trail
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to AKS Production via Helm
+        uses: your-org/your-template-repo/templates/github/deployment/workflow-deploy-aks-helm-v1.0.0.yml@v1
+        with:
+          resource_group_name: rg-myapp-aks-prd
+          kubernetes_cluster_name: aks-myapp-prd
+          helm_chart_path: ${{ env.HELM_CHART_PATH }}
+          helm_release_name: myapp-prd
+          helm_namespace: myapp
+          container_image_ref: ${{ needs.build.outputs.image-ref }}
+          release_environment: prd
+          verify_image: true
+          validate_helm_chart: true
+          deployment_environment: aks-prd
+          additional_helm_values: helm-values-prd.yaml
+          additional_helm_args: --create-namespace --atomic --timeout 15m
+        secrets:
+          azure_credentials: ${{ secrets.AZURE_CREDENTIALS }}
+
+# Supply Chain Security Implementation:
+#
+# 1. Image Provenance & Integrity
+#    - Build stage: Docker image built and pushed to ACR
+#    - SBOM generated for full transparency
+#    - Image digest verified before deployment
+#    - Vulnerability scanning with Trivy
+#
+# 2. Helm Chart Security
+#    - Helm lint: validates chart syntax
+#    - Values validation: prevents injection attacks
+#    - Atomic deployment: automatic rollback on error
+#    - Namespace isolation: separate namespaces per environment
+#
+# 3. Kubernetes Pod Security
+#    - Security contexts: non-root, read-only filesystem
+#    - Network policies: restrict ingress/egress traffic
+#    - Resource limits: prevent resource exhaustion attacks
+#    - Service accounts: least-privilege RBAC
+#
+# 4. Platform Approval Gates
+#    - Setup: GitHub Environments with required reviewers
+#    - aks-prd environment: requires 2+ approvals
+#    - Main branch requirement: enforced by deployment template
+#    - Approval metadata: captured in deployment attestation
+#
+# 5. Audit & Compliance
+#    - Deployment attestation: immutable record of deployment
+#    - Captures: image digest, commit, branch, approver, timestamp
+#    - Stored as workflow artifact: queryable for compliance
+#
+# Configuration Required:
+# 1. Create GitHub environments: aks-dev, aks-staging, aks-prd
+# 2. Configure aks-prd environment approval requirements
+# 3. Set branch protection on main: require status checks
+# 4. Provide Azure credentials as secret: AZURE_CREDENTIALS
+# 5. Create Helm values files: helm-values-dev.yaml, helm-values-staging.yaml, helm-values-prd.yaml

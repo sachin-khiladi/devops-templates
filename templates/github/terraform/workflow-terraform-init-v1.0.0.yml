@@ -1,0 +1,39 @@
+# reusable GitHub Actions workflow template: terraform init
+name: terraform-init-template-v1.0.0
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        required: false
+        type: string
+        default: '.'
+      backend_config_file:
+        required: false
+        type: string
+        default: ''
+      init_args:
+        required: false
+        type: string
+        default: ''
+      terraform_script_root:
+        required: false
+        type: string
+        default: templates/terraform
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-init:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Terraform Init Template
+        run: |
+          chmod +x ${{ inputs.terraform_script_root }}/terraform-init-v1.0.0.sh
+          export TF_BACKEND_CONFIG_FILE="${{ inputs.backend_config_file }}"
+          export TF_INIT_ARGS="${{ inputs.init_args }}"
+          ${{ inputs.terraform_script_root }}/terraform-init-v1.0.0.sh "${{ inputs.working_directory }}"

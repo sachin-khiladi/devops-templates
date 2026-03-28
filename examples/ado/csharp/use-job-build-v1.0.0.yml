@@ -1,0 +1,12 @@
+trigger:
+- main
+
+jobs:
+- template: ../../../templates/ado/csharp/job-build-v1.0.0.yml
+  parameters:
+    jobName: csharp_build
+    dotnetVersion: '8.0.x'
+    projectOrSolution: '**/*.sln'
+    releaseEnvironment: 'dev'
+    dockerImageRef: 'myregistry.azurecr.io/myapp:$(Build.BuildId)'
+    additionalReleaseTags: 'service:myapp,owner:platform,compliance:required'

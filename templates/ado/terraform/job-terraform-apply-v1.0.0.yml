@@ -1,0 +1,73 @@
+# reusable Azure DevOps job template: terraform apply
+parameters:
+  - name: jobName
+    type: string
+    default: terraform_apply
+  - name: workingDirectory
+    type: string
+    default: '.'
+  - name: planFile
+    type: string
+    default: tfplan
+  - name: applyArgs
+    type: string
+    default: ''
+  - name: requirePlanFile
+    type: boolean
+    default: true
+  - name: planReviewApproved
+    type: boolean
+    default: false
+  - name: approvalBy
+    type: string
+    default: ''
+  - name: releaseEnvironment
+    type: string
+    default: dev
+  - name: terraformScriptRoot
+    type: string
+    default: templates/terraform
+  - name: planArtifactName
+    type: string
+    default: terraform-plan
+
+deployments:
+- deployment: ${{ parameters.jobName }}
+  displayName: Terraform Apply
+  environment: terraform-${{ parameters.releaseEnvironment }}
+  pool:
+    vmImage: ubuntu-latest
+  steps:
+    - checkout: self
+
+    - download: current
+      artifact: ${{ parameters.planArtifactName }}
+      displayName: Download Terraform Plan Artifact
+
+    - download: current
+      artifact: ${{ parameters.planArtifactName }}-checksum
+      displayName: Download Terraform Plan Checksum
+
+    - script: |
+        if [ "${{ parameters.releaseEnvironment }}" = "prd" ] && [ "$(Build.SourceBranch)" != "refs/heads/main" ]; then
+          echo "Production release is only allowed from main branch"
+          exit 1
+        fi
+      displayName: Enforce Main Branch For Production
+
+    - script: |
+        cp "$(Pipeline.Workspace)/${{ parameters.planArtifactName }}/${{ parameters.planFile }}" "${{ parameters.workingDirectory }}/${{ parameters.planFile }}"
+        cp "$(Pipeline.Workspace)/${{ parameters.planArtifactName }}-checksum/${{ parameters.planFile }}.sha256" "${{ parameters.workingDirectory }}/${{ parameters.planFile }}.sha256"
+
+        chmod +x ${{ parameters.terraformScriptRoot }}/terraform-init-v1.0.0.sh
+        chmod +x ${{ parameters.terraformScriptRoot }}/terraform-apply-v1.0.0.sh
+
+        require_plan_raw="${{ parameters.requirePlanFile }}"
+        review_approved_raw="${{ parameters.planReviewApproved }}"
+        export TF_REQUIRE_PLAN_FILE="$(echo "$require_plan_raw" | tr '[:upper:]' '[:lower:]')"
+        export TF_PLAN_REVIEW_APPROVED="$(echo "$review_approved_raw" | tr '[:upper:]' '[:lower:]')"
+        export TF_APPROVAL_BY="${{ parameters.approvalBy }}"
+        export TF_APPLY_ARGS="${{ parameters.applyArgs }}"
+
+        ${{ parameters.terraformScriptRoot }}/terraform-apply-v1.0.0.sh "${{ parameters.workingDirectory }}" "${{ parameters.planFile }}"
+      displayName: Run Terraform Apply Template

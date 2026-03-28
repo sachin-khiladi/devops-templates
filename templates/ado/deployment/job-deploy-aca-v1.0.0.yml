@@ -1,0 +1,122 @@
+# reusable Azure DevOps job template: deploy to Azure Container Apps (ACA)
+parameters:
+  - name: jobName
+    type: string
+    default: deploy_aca
+  - name: resourceGroupName
+    type: string
+  - name: containerAppName
+    type: string
+  - name: containerImageRef
+    type: string
+  - name: releaseEnvironment
+    type: string
+    default: 'dev'
+  - name: verifyImage
+    type: boolean
+    default: true
+  - name: verifySignature
+    type: boolean
+    default: false
+  - name: registryConnection
+    type: string
+    default: ''
+  - name: deploymentEnvironment
+    type: string
+    default: ''
+  - name: additionalDeployArgs
+    type: string
+    default: ''
+
+deployments:
+- deployment: ${{ parameters.jobName }}
+  displayName: Deploy to Azure Container Apps
+  environment: ${{ if ne(parameters.deploymentEnvironment, '') then parameters.deploymentEnvironment else 'aca-deploy' }}
+  pool:
+    vmImage: ubuntu-latest
+  strategy:
+    runOnce:
+      deploy:
+        steps:
+          - checkout: self
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download SBOM Artifact
+            inputs:
+              artifactName: sbom
+              path: $(Pipeline.Workspace)/sbom
+            condition: ${{ parameters.verifyImage }}
+
+          - task: AzureCLI@2
+            displayName: Verify Release Environment Branch Policy
+            inputs:
+              azureSubscription: $(azureSubscription)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                if [ "${{ parameters.releaseEnvironment }}" = "prd" ] && [ "$(Build.SourceBranch)" != "refs/heads/main" ]; then
+                  echo "Production deployment is only allowed from main branch"
+                  exit 1
+                fi
+
+          - script: |
+              chmod +x templates/common/verify-image-v1.0.0.sh
+              templates/common/verify-image-v1.0.0.sh \
+                "${{ parameters.containerImageRef }}" \
+                --verify-signature \
+                --verify-sbom \
+                --fail-on-missing
+            displayName: Verify Image Integrity & Attestation
+            condition: ${{ parameters.verifyImage }}
+            env:
+              IMAGE_VERIFY_MODE: ${{ if eq(parameters.releaseEnvironment, 'prd') then 'strict' else 'standard' }}
+              SBOM_JSON_PATH: $(Pipeline.Workspace)/sbom/sbom.json
+
+          - task: AzureCLI@2
+            displayName: Deploy to Azure Container Apps
+            inputs:
+              azureSubscription: $(azureSubscription)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                echo "Deploying container image to Azure Container Apps..."
+                az containerapp update \
+                  --resource-group "${{ parameters.resourceGroupName }}" \
+                  --name "${{ parameters.containerAppName }}" \
+                  --image "${{ parameters.containerImageRef }}" \
+                  ${{ parameters.additionalDeployArgs }}
+                
+                echo "Waiting for deployment to complete..."
+                az containerapp show \
+                  --resource-group "${{ parameters.resourceGroupName }}" \
+                  --name "${{ parameters.containerAppName }}" \
+                  --query "properties.runningStatus" \
+                  --output tsv
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish Deployment Attestation
+            inputs:
+              targetPath: $(Pipeline.Workspace)/deployment-attestation.json
+              artifactName: deployment-attestation
+            condition: succeeded()
+            continueOnError: true
+
+          - script: |
+              mkdir -p $(Pipeline.Workspace)
+              cat > $(Pipeline.Workspace)/deployment-attestation.json <<EOF
+              {
+                "deployment_type": "azure-container-apps",
+                "container_app_name": "${{ parameters.containerAppName }}",
+                "resource_group": "${{ parameters.resourceGroupName }}",
+                "container_image": "${{ parameters.containerImageRef }}",
+                "release_environment": "${{ parameters.releaseEnvironment }}",
+                "deployed_by": "$(Build.QueuedBy)",
+                "deployed_at": "$(System.CollectionUri)",
+                "deployment_id": "$(Build.BuildId)",
+                "git_commit": "$(Build.SourceVersion)",
+                "git_branch": "$(Build.SourceBranch)",
+                "image_verified": ${{ parameters.verifyImage }},
+                "timestamp": "$(System.UtcNow)"
+              }
+              EOF
+            displayName: Create Deployment Attestation

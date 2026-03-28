@@ -1,0 +1,176 @@
+# reusable Azure DevOps job template: deploy to AKS with Helm
+parameters:
+  - name: jobName
+    type: string
+    default: deploy_aks_helm
+  - name: resourceGroupName
+    type: string
+  - name: kubernetesClusterName
+    type: string
+  - name: helmChartPath
+    type: string
+  - name: helmReleaseName
+    type: string
+  - name: helmNamespace
+    type: string
+    default: default
+  - name: containerImageRef
+    type: string
+  - name: releaseEnvironment
+    type: string
+    default: 'dev'
+  - name: verifyImage
+    type: boolean
+    default: true
+  - name: validateHelmChart
+    type: boolean
+    default: true
+  - name: deploymentEnvironment
+    type: string
+    default: ''
+  - name: additionalHelmValues
+    type: string
+    default: ''
+  - name: additionalHelmArgs
+    type: string
+    default: ''
+
+deployments:
+- deployment: ${{ parameters.jobName }}
+  displayName: Deploy to AKS with Helm
+  environment: ${{ if ne(parameters.deploymentEnvironment, '') then parameters.deploymentEnvironment else 'aks-deploy' }}
+  pool:
+    vmImage: ubuntu-latest
+  strategy:
+    runOnce:
+      deploy:
+        steps:
+          - checkout: self
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download SBOM Artifact
+            inputs:
+              artifactName: sbom
+              path: $(Pipeline.Workspace)/sbom
+            condition: ${{ parameters.verifyImage }}
+
+          - task: AzureCLI@2
+            displayName: Verify Release Environment Branch Policy
+            inputs:
+              azureSubscription: $(azureSubscription)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                if [ "${{ parameters.releaseEnvironment }}" = "prd" ] && [ "$(Build.SourceBranch)" != "refs/heads/main" ]; then
+                  echo "Production deployment is only allowed from main branch"
+                  exit 1
+                fi
+
+          - task: AzureCLI@2
+            displayName: Get AKS Credentials
+            inputs:
+              azureSubscription: $(azureSubscription)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                az aks get-credentials \
+                  --resource-group "${{ parameters.resourceGroupName }}" \
+                  --name "${{ parameters.kubernetesClusterName }}" \
+                  --overwrite-existing
+
+          - script: |
+              chmod +x templates/common/verify-image-v1.0.0.sh
+              templates/common/verify-image-v1.0.0.sh \
+                "${{ parameters.containerImageRef }}" \
+                --verify-signature \
+                --verify-sbom \
+                --fail-on-missing
+            displayName: Verify Image Integrity & Attestation
+            condition: ${{ parameters.verifyImage }}
+            env:
+              IMAGE_VERIFY_MODE: ${{ if eq(parameters.releaseEnvironment, 'prd') then 'strict' else 'standard' }}
+              SBOM_JSON_PATH: $(Pipeline.Workspace)/sbom/sbom.json
+
+          - script: |
+              if [ "${{ parameters.validateHelmChart }}" = "true" ]; then
+                echo "Validating Helm chart: ${{ parameters.helmChartPath }}"
+                helm lint "${{ parameters.helmChartPath }}" || {
+                  echo "Error: Helm chart validation failed"
+                  exit 1
+                }
+                echo "✓ Helm chart validation passed"
+              fi
+            displayName: Validate Helm Chart
+
+          - script: |
+              echo "Creating Kubernetes namespace (if not exists)..."
+              kubectl create namespace "${{ parameters.helmNamespace }}" --dry-run=client -o yaml | kubectl apply -f -
+              
+              echo "Labeling namespace for policy enforcement..."
+              kubectl label namespace "${{ parameters.helmNamespace }}" \
+                "deployment.environment=${{ parameters.releaseEnvironment }}" \
+                "managed-by=helm" \
+                --overwrite
+            displayName: Prepare Kubernetes Namespace
+
+          - script: |
+              echo "Deploying Helm chart..."
+              helm upgrade --install "${{ parameters.helmReleaseName }}" \
+                "${{ parameters.helmChartPath }}" \
+                --namespace "${{ parameters.helmNamespace }}" \
+                --set image.repository=$(echo "${{ parameters.containerImageRef }}" | cut -d':' -f1) \
+                --set image.tag=$(echo "${{ parameters.containerImageRef }}" | cut -d':' -f2) \
+                --set releaseEnvironment="${{ parameters.releaseEnvironment }}" \
+                --set deploymentId="$(Build.BuildId)" \
+                --set deploymentSource="$(Build.Repository.Name)" \
+                --set gitCommit="$(Build.SourceVersion)" \
+                ${{ if ne(parameters.additionalHelmValues, '') then format('--values {0}', parameters.additionalHelmValues) else '' }} \
+                ${{ parameters.additionalHelmArgs }} \
+                --wait \
+                --timeout 10m \
+                --atomic
+
+              echo "✓ Helm deployment completed successfully"
+            displayName: Deploy with Helm
+
+          - script: |
+              echo "Waiting for rollout..."
+              kubectl rollout status deployment/$(echo ${{ parameters.helmReleaseName }} | cut -c1-50) \
+                -n "${{ parameters.helmNamespace }}" \
+                --timeout=5m
+
+              echo "Deployment summary:"
+              kubectl get deployment,pods,svc -n "${{ parameters.helmNamespace }}" \
+                -l app.kubernetes.io/instance=${{ parameters.helmReleaseName }}
+            displayName: Monitor Deployment Status
+
+          - script: |
+              mkdir -p $(Pipeline.Workspace)
+              cat > $(Pipeline.Workspace)/deployment-attestation.json <<EOF
+              {
+                "deployment_type": "aks-helm",
+                "helm_release_name": "${{ parameters.helmReleaseName }}",
+                "helm_namespace": "${{ parameters.helmNamespace }}",
+                "helm_chart_path": "${{ parameters.helmChartPath }}",
+                "cluster_name": "${{ parameters.kubernetesClusterName }}",
+                "resource_group": "${{ parameters.resourceGroupName }}",
+                "container_image": "${{ parameters.containerImageRef }}",
+                "release_environment": "${{ parameters.releaseEnvironment }}",
+                "deployed_by": "$(Build.QueuedBy)",
+                "deployed_at": "$(System.CollectionUri)",
+                "deployment_id": "$(Build.BuildId)",
+                "git_commit": "$(Build.SourceVersion)",
+                "git_branch": "$(Build.SourceBranch)",
+                "image_verified": ${{ parameters.verifyImage }},
+                "helm_validated": ${{ parameters.validateHelmChart }},
+                "timestamp": "$(System.UtcNow)"
+              }
+              EOF
+            displayName: Create Deployment Attestation
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish Deployment Attestation
+            inputs:
+              targetPath: $(Pipeline.Workspace)/deployment-attestation.json
+              artifactName: deployment-attestation
+            condition: succeeded()

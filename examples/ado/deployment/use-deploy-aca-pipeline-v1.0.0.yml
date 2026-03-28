@@ -1,0 +1,97 @@
+# Azure Container Apps Deployment Example
+# Platform-enforced supply chain security with image verification
+
+# This example shows how to deploy a containerized application to Azure Container Apps
+# with full supply chain security controls:
+# - Image integrity verification (digest validation)
+# - SBOM (Software Bill of Materials) validation
+# - Vulnerability scanning with Trivy
+# - Deployment attestation
+# - Release environment enforcement (main branch only for production)
+
+trigger:
+- main
+
+variables:
+  - name: azureSubscription
+    value: 'AzureServiceConnection'
+  - name: containerRegistryUrl
+    value: 'myregistry.azurecr.io'
+  - name: containerImageRepository
+    value: 'myapp'
+  - name: containerRegistryConnection
+    value: 'AzureContainerRegistry'
+
+stages:
+- stage: Build
+  displayName: Build and Scan
+  jobs:
+  - template: ../../../templates/ado/python/job-build-v1.0.0.yml
+    parameters:
+      jobName: build_and_push
+      pythonVersion: '3.11'
+      workingDirectory: '.'
+      releaseEnvironment: prd
+      dockerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      additionalReleaseTags: '$(Build.Repository.Name)-$(Build.BuildId)-$(Build.SourceVersion)'
+      containerRegistryUrl: '$(containerRegistryUrl)'
+      containerImageRepository: '$(containerImageRepository)'
+      containerRegistryConnection: '$(containerRegistryConnection)'
+      generateSbom: true
+
+- stage: Deploy_Dev
+  displayName: Deploy to Development (ACA)
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - template: ../../../templates/ado/deployment/job-deploy-aca-v1.0.0.yml
+    parameters:
+      jobName: deploy_aca_dev
+      resourceGroupName: 'rg-myapp-dev'
+      containerAppName: 'ca-myapp-dev'
+      containerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      releaseEnvironment: 'dev'
+      verifyImage: true
+      verifySignature: false  # Optional: enable if using image signing
+      deploymentEnvironment: 'aca-dev'
+
+- stage: Deploy_Staging
+  displayName: Deploy to Staging (ACA)
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - template: ../../../templates/ado/deployment/job-deploy-aca-v1.0.0.yml
+    parameters:
+      jobName: deploy_aca_staging
+      resourceGroupName: 'rg-myapp-staging'
+      containerAppName: 'ca-myapp-staging'
+      containerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      releaseEnvironment: 'staging'
+      verifyImage: true
+      verifySignature: false
+      deploymentEnvironment: 'aca-staging'
+
+- stage: Deploy_Production
+  displayName: Deploy to Production (ACA)
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - template: ../../../templates/ado/deployment/job-deploy-aca-v1.0.0.yml
+    parameters:
+      jobName: deploy_aca_prd
+      resourceGroupName: 'rg-myapp-prd'
+      containerAppName: 'ca-myapp-prd'
+      containerImageRef: '$(containerRegistryUrl)/$(containerImageRepository):$(Build.BuildId)'
+      releaseEnvironment: 'prd'
+      verifyImage: true
+      verifySignature: true  # Strict verification for production
+      deploymentEnvironment: 'aca-prd'
+      additionalDeployArgs: '--replace --enable-dapr'
+
+# Notes on supply chain security:
+# 1. All deployments verify image integrity using Trivy scanning
+# 2. Production deployments enforce: main-branch-only policy + strict image verification
+# 3. SBOM (Software Bill of Materials) is generated during build and validated before deploy
+# 4. Deployment attestation captures: image, commit, branch, approver, timestamp
+# 5. Environment-specific resource groups and container apps ensure isolation
+# 6. Image signatures can be enabled for additional supply chain hardening

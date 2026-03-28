@@ -1,0 +1,26 @@
+# Helm Chart for Deploying to Azure Kubernetes Service (AKS)
+# This chart deploys a containerized application to AKS with supply chain security controls
+#
+# Usage:
+#   helm upgrade --install my-release ./aks-app-helm-chart \
+#     --set image.repository=myregistry.azurecr.io/myapp \
+#     --set image.tag=1.0.0 \
+#     --values values.yaml
+
+apiVersion: v2
+name: aks-app
+description: Helm chart for deploying containerized applications to AKS with security controls
+type: application
+version: 1.0.0
+appVersion: "1.0"
+maintainers:
+  - name: DevOps Team
+    email: devops@example.com
+keywords:
+  - aks
+  - kubernetes
+  - container
+  - security
+home: https://github.com/your-org/your-repo
+sources:
+  - https://github.com/your-org/your-repo

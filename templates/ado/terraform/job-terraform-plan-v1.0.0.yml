@@ -1,0 +1,57 @@
+# reusable Azure DevOps job template: terraform plan
+parameters:
+  - name: jobName
+    type: string
+    default: terraform_plan
+  - name: workingDirectory
+    type: string
+    default: '.'
+  - name: planFile
+    type: string
+    default: tfplan
+  - name: varFile
+    type: string
+    default: ''
+  - name: planArgs
+    type: string
+    default: ''
+  - name: fmtCheck
+    type: boolean
+    default: true
+  - name: validate
+    type: boolean
+    default: true
+  - name: terraformScriptRoot
+    type: string
+    default: templates/terraform
+  - name: planArtifactName
+    type: string
+    default: terraform-plan
+
+jobs:
+- job: ${{ parameters.jobName }}
+  displayName: Terraform Plan
+  pool:
+    vmImage: ubuntu-latest
+  steps:
+    - checkout: self
+
+    - script: |
+        chmod +x ${{ parameters.terraformScriptRoot }}/terraform-init-v1.0.0.sh
+        chmod +x ${{ parameters.terraformScriptRoot }}/terraform-plan-v1.0.0.sh
+        fmt_check_raw="${{ parameters.fmtCheck }}"
+        validate_raw="${{ parameters.validate }}"
+        export TF_FMT_CHECK="$(echo "$fmt_check_raw" | tr '[:upper:]' '[:lower:]')"
+        export TF_VALIDATE="$(echo "$validate_raw" | tr '[:upper:]' '[:lower:]')"
+        export TF_VAR_FILE="${{ parameters.varFile }}"
+        export TF_PLAN_ARGS="${{ parameters.planArgs }}"
+        ${{ parameters.terraformScriptRoot }}/terraform-plan-v1.0.0.sh "${{ parameters.workingDirectory }}" "${{ parameters.planFile }}"
+      displayName: Run Terraform Plan Template
+
+    - publish: ${{ parameters.workingDirectory }}/${{ parameters.planFile }}
+      artifact: ${{ parameters.planArtifactName }}
+      displayName: Publish Terraform Plan Artifact
+
+    - publish: ${{ parameters.workingDirectory }}/${{ parameters.planFile }}.sha256
+      artifact: ${{ parameters.planArtifactName }}-checksum
+      displayName: Publish Terraform Plan Checksum

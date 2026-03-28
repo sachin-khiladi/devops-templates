@@ -1,0 +1,12 @@
+trigger:
+- main
+
+jobs:
+- template: ../../../templates/ado/python/job-build-v1.0.0.yml
+  parameters:
+    jobName: python_build
+    pythonVersion: '3.11'
+    workingDirectory: '.'
+    releaseEnvironment: 'dev'
+    dockerImageRef: 'myregistry.azurecr.io/myapp:$(Build.BuildId)'
+    additionalReleaseTags: 'service:myapp,owner:platform,compliance:required'

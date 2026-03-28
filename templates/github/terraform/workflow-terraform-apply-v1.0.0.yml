@@ -1,0 +1,79 @@
+# reusable GitHub Actions workflow template: terraform apply
+name: terraform-apply-template-v1.0.0
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        required: false
+        type: string
+        default: '.'
+      plan_file:
+        required: false
+        type: string
+        default: tfplan
+      apply_args:
+        required: false
+        type: string
+        default: ''
+      require_plan_file:
+        required: false
+        type: boolean
+        default: true
+      plan_review_approved:
+        required: false
+        type: boolean
+        default: false
+      approval_by:
+        required: false
+        type: string
+        default: ''
+      release_environment:
+        required: false
+        type: string
+        default: dev
+      terraform_script_root:
+        required: false
+        type: string
+        default: templates/terraform
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-apply:
+    runs-on: ubuntu-latest
+    environment:
+      name: terraform-${{ inputs.release_environment }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Terraform Plan Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan
+          path: ${{ inputs.working_directory }}
+
+      - name: Download Terraform Plan Checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan-checksum
+          path: ${{ inputs.working_directory }}
+
+      - name: Enforce Main Branch For Production
+        run: |
+          if [[ "${{ inputs.release_environment }}" == "prd" && "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            echo "Production release is only allowed from main branch"
+            exit 1
+          fi
+
+      - name: Run Terraform Apply Template
+        run: |
+          chmod +x ${{ inputs.terraform_script_root }}/terraform-init-v1.0.0.sh
+          chmod +x ${{ inputs.terraform_script_root }}/terraform-apply-v1.0.0.sh
+          export TF_REQUIRE_PLAN_FILE="${{ inputs.require_plan_file }}"
+          export TF_PLAN_REVIEW_APPROVED="${{ inputs.plan_review_approved }}"
+          export TF_APPROVAL_BY="${{ inputs.approval_by }}"
+          export TF_APPLY_ARGS="${{ inputs.apply_args }}"
+          ${{ inputs.terraform_script_root }}/terraform-apply-v1.0.0.sh "${{ inputs.working_directory }}" "${{ inputs.plan_file }}"
